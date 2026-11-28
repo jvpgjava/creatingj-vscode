@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { CreatingJApiClient } from './api/client.js';
 import { AuthManager } from './auth/auth-manager.js';
+import { ContextCollector } from './context/context-collector.js';
 import { redactSecrets } from './diagnostics/redactor.js';
 import { ChatController } from './views/chat-controller.js';
 import { SidebarViewProvider } from './views/sidebar-provider.js';
@@ -13,6 +14,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const api = new CreatingJApiClient(apiBaseUrl);
   const auth = new AuthManager(context.secrets, api, webAppUrl);
+  const contextCollector = new ContextCollector();
 
   let sidebar!: SidebarViewProvider;
   const chat = new ChatController(
@@ -90,6 +92,27 @@ export function activate(context: vscode.ExtensionContext): void {
       case 'stopGeneration':
         chat.stopGeneration(true);
         break;
+      case 'attachSelection':
+        try {
+          chat.addAttachment(contextCollector.collectSelection());
+        } catch (err) {
+          chat.setError(err instanceof Error ? err.message : 'Erro ao anexar seleção.');
+        }
+        break;
+      case 'attachActiveFile':
+        try {
+          chat.addAttachment(contextCollector.collectActiveFile());
+        } catch (err) {
+          chat.setError(err instanceof Error ? err.message : 'Erro ao anexar arquivo ativo.');
+        }
+        break;
+      case 'attachDiagnostics':
+        try {
+          chat.addAttachment(contextCollector.collectDiagnostics());
+        } catch (err) {
+          chat.setError(err instanceof Error ? err.message : 'Erro ao anexar diagnósticos.');
+        }
+        break;
       case 'removeAttachment':
         chat.removeAttachment(msg.id);
         break;
@@ -124,11 +147,35 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.commands.executeCommand('creatingj.chatView.focus');
       chat.newChat();
     }),
-    vscode.commands.registerCommand('creatingj.explainSelection', () => {
-      void vscode.commands.executeCommand('creatingj.chatView.focus');
+    vscode.commands.registerCommand('creatingj.explainSelection', async () => {
+      try {
+        const attachment = contextCollector.collectSelection();
+        chat.addAttachment(attachment);
+        await vscode.commands.executeCommand('creatingj.chatView.focus');
+        await chat.sendMessage(
+          'Explique o trecho selecionado, sua responsabilidade, possíveis edge cases e sugestões de melhoria.',
+        );
+      } catch (err) {
+        void vscode.window.showWarningMessage(
+          err instanceof Error ? err.message : 'Não foi possível capturar a seleção.',
+        );
+      }
     }),
-    vscode.commands.registerCommand('creatingj.fixDiagnostics', () => {
-      void vscode.commands.executeCommand('creatingj.chatView.focus');
+    vscode.commands.registerCommand('creatingj.fixDiagnostics', async () => {
+      try {
+        const fileAtt = contextCollector.collectActiveFile();
+        const diagAtt = contextCollector.collectDiagnostics();
+        chat.addAttachment(fileAtt);
+        chat.addAttachment(diagAtt);
+        await vscode.commands.executeCommand('creatingj.chatView.focus');
+        await chat.sendMessage(
+          'Analise os diagnósticos anexados deste arquivo e proponha a correção mínima e segura.',
+        );
+      } catch (err) {
+        void vscode.window.showWarningMessage(
+          err instanceof Error ? err.message : 'Não foi possível coletar os diagnósticos.',
+        );
+      }
     }),
     vscode.commands.registerCommand('creatingj.proposePatch', () => {
       void vscode.commands.executeCommand('creatingj.chatView.focus');
