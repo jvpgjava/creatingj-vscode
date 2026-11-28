@@ -1,0 +1,131 @@
+{
+  "name": "creatingj-code",
+  "displayName": "CreatingJ Code",
+  "description": "Agente de programação da plataforma CreatingJ no editor — Não existe limite para sua imaginação.",
+  "version": "0.1.0",
+  "publisher": "jvpgjava",
+  "license": "MIT",
+  "icon": "media/creatingj-mascot.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jvpgjava/creatingj-vscode"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "creatingj",
+    "ai",
+    "assistant",
+    "code",
+    "rag"
+  ],
+  "activationEvents": [
+    "onView:creatingj.chatView"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "creatingj",
+          "title": "CreatingJ",
+          "icon": "media/creatingj-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "creatingj": [
+        {
+          "type": "webview",
+          "id": "creatingj.chatView",
+          "name": "Chat e Agente"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "creatingj.login",
+        "title": "CreatingJ: Entrar"
+      },
+      {
+        "command": "creatingj.logout",
+        "title": "CreatingJ: Sair"
+      },
+      {
+        "command": "creatingj.newChat",
+        "title": "CreatingJ: Novo chat"
+      },
+      {
+        "command": "creatingj.explainSelection",
+        "title": "CreatingJ: Explicar seleção"
+      },
+      {
+        "command": "creatingj.fixDiagnostics",
+        "title": "CreatingJ: Corrigir diagnósticos do arquivo"
+      },
+      {
+        "command": "creatingj.proposePatch",
+        "title": "CreatingJ: Propor patch no arquivo ativo"
+      },
+      {
+        "command": "creatingj.openTasks",
+        "title": "CreatingJ: Abrir tarefas remotas"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "creatingj.explainSelection",
+          "when": "editorHasSelection",
+          "group": "creatingj@1"
+        },
+        {
+          "command": "creatingj.fixDiagnostics",
+          "group": "creatingj@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CreatingJ",
+      "properties": {
+        "creatingj.apiBaseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080",
+          "description": "URL base da API CreatingJ (HTTPS obrigatório fora de loopback local)."
+        },
+        "creatingj.webAppUrl": {
+          "type": "string",
+          "default": "http://localhost:4200",
+          "description": "URL do CreatingJ Web usada para autorização PKCE no navegador."
+        },
+        "creatingj.maxContextBytes": {
+          "type": "number",
+          "default": 65536,
+          "minimum": 1024,
+          "maximum": 262144,
+          "description": "Limite máximo em bytes por trecho/arquivo enviado como contexto autorizado."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "test": "vitest run",
+    "package": "npm run typecheck && npm run build && npx @vscode/vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}
