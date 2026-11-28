@@ -2,88 +2,8 @@ import * as vscode from 'vscode';
 import { CreatingJApiClient } from './api/client.js';
 import { AuthManager } from './auth/auth-manager.js';
 import { redactSecrets } from './diagnostics/redactor.js';
-import { HostToWebviewMessage, WebviewToHostMessage } from './shared/api-v1.js';
-import { buildWebviewCsp, createNonce } from './views/csp.js';
-
-class SidebarViewProvider implements vscode.WebviewViewProvider {
-  private view: vscode.WebviewView | null = null;
-
-  constructor(
-    private readonly extensionUri: vscode.Uri,
-    private readonly auth: AuthManager,
-    private readonly onMessage: (msg: WebviewToHostMessage) => Promise<void>,
-  ) {}
-
-  resolveWebviewView(webviewView: vscode.WebviewView): void {
-    this.view = webviewView;
-    webviewView.webview.options = {
-      enableScripts: true,
-      localResourceRoots: [
-        vscode.Uri.joinPath(this.extensionUri, 'dist'),
-        vscode.Uri.joinPath(this.extensionUri, 'media'),
-      ],
-    };
-
-    const nonce = createNonce();
-    const csp = buildWebviewCsp(webviewView.webview.cspSource, nonce);
-    const scriptUri = webviewView.webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview.js'),
-    );
-    const mascotUri = webviewView.webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', 'creatingj-mascot.png'),
-    );
-
-    webviewView.webview.html = `<!doctype html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="${csp}" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CreatingJ Code</title>
-  <style nonce="${nonce}">
-    body { margin: 0; padding: 14px; font-family: var(--vscode-font-family); color: var(--vscode-foreground); }
-    .hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
-    .tagline { color: var(--vscode-textLink-foreground); font-weight: 600; margin: 0; font-size: 12px; }
-    .btn { padding: 8px 14px; border: none; border-radius: 6px; cursor: pointer; background: var(--vscode-button-background); color: var(--vscode-button-foreground); font-weight: 600; }
-    .btn:hover { background: var(--vscode-button-hoverBackground); }
-  </style>
-</head>
-<body>
-  <main id="app" class="hero" data-mascot="${mascotUri.toString()}"></main>
-  <script nonce="${nonce}" src="${scriptUri.toString()}"></script>
-</body>
-</html>`;
-
-    webviewView.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
-      void this.onMessage(msg);
-    });
-
-    this.postState();
-  }
-
-  postState(): void {
-    if (!this.view) {
-      return;
-    }
-    const user = this.auth.currentUser;
-    const message: HostToWebviewMessage = {
-      type: 'state',
-      authenticated: this.auth.isAuthenticated,
-      userEmail: user?.email,
-      userName: user?.displayName,
-      trustedWorkspace: vscode.workspace.isTrusted,
-      conversations: [],
-      messages: [],
-      streamingText: '',
-      streamState: 'idle',
-      attachments: [],
-      tasks: [],
-      activeTaskDetail: null,
-      error: null,
-    };
-    void this.view.webview.postMessage(message);
-  }
-}
+import { ChatController } from './views/chat-controller.js';
+import { SidebarViewProvider } from './views/sidebar-provider.js';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('CreatingJ');
@@ -94,11 +14,19 @@ export function activate(context: vscode.ExtensionContext): void {
   const api = new CreatingJApiClient(apiBaseUrl);
   const auth = new AuthManager(context.secrets, api, webAppUrl);
 
+  let sidebar!: SidebarViewProvider;
+  const chat = new ChatController(
+    api,
+    auth,
+    () => vscode.workspace.isTrusted,
+    (msg) => sidebar.postMessage(msg),
+  );
+
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   const updateStatusBar = (): void => {
     const user = auth.currentUser;
     if (user) {
-      statusBar.text = `$(sparkle) CreatingJ: ${user.email}`;
+      statusBar.text = `$(comment-discussion) CreatingJ: ${user.email}`;
       statusBar.tooltip = 'Conectado à plataforma CreatingJ';
       statusBar.command = 'creatingj.newChat';
     } else {
@@ -121,6 +49,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       output.appendLine(redactSecrets(`Autenticado como ${user.email}.`));
       void vscode.window.showInformationMessage(`CreatingJ: conectado como ${user.email}.`);
+      await chat.loadConversations();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Falha na autenticação CreatingJ.';
       output.appendLine(redactSecrets(`Erro no login: ${message}`));
@@ -130,34 +59,70 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const runLogout = async (): Promise<void> => {
     await auth.logout();
+    chat.resetOnLogout();
     output.appendLine('Sessão encerrada com segurança.');
     void vscode.window.showInformationMessage('CreatingJ: sessão encerrada.');
   };
 
-  const provider = new SidebarViewProvider(context.extensionUri, auth, async (msg) => {
-    if (msg.type === 'ready') {
-      provider.postState();
-    } else if (msg.type === 'login') {
-      await runLogin();
-    } else if (msg.type === 'logout') {
-      await runLogout();
+  sidebar = new SidebarViewProvider(context.extensionUri, async (msg) => {
+    switch (msg.type) {
+      case 'ready':
+        chat.publishState();
+        if (auth.isAuthenticated) {
+          await chat.loadConversations();
+        }
+        break;
+      case 'login':
+        await runLogin();
+        break;
+      case 'logout':
+        await runLogout();
+        break;
+      case 'newChat':
+        chat.newChat();
+        break;
+      case 'selectConversation':
+        await chat.selectConversation(msg.conversationId);
+        break;
+      case 'sendMessage':
+        await chat.sendMessage(msg.content);
+        break;
+      case 'stopGeneration':
+        chat.stopGeneration(true);
+        break;
+      case 'removeAttachment':
+        chat.removeAttachment(msg.id);
+        break;
+      case 'copyCode':
+        await vscode.env.clipboard.writeText(msg.code);
+        void vscode.window.showInformationMessage('Código copiado para a área de transferência.');
+        break;
+      default:
+        break;
     }
   });
 
-  const unsubscribeAuth = auth.onDidChange(() => {
+  const unsubscribeAuth = auth.onDidChange((user) => {
     updateStatusBar();
-    provider.postState();
+    if (!user) {
+      chat.resetOnLogout();
+    } else {
+      chat.publishState();
+    }
   });
 
   context.subscriptions.push(
     output,
     statusBar,
     { dispose: unsubscribeAuth },
-    vscode.window.registerWebviewViewProvider('creatingj.chatView', provider),
+    vscode.window.registerWebviewViewProvider('creatingj.chatView', sidebar, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
     vscode.commands.registerCommand('creatingj.login', runLogin),
     vscode.commands.registerCommand('creatingj.logout', runLogout),
-    vscode.commands.registerCommand('creatingj.newChat', () => {
-      void vscode.commands.executeCommand('creatingj.chatView.focus');
+    vscode.commands.registerCommand('creatingj.newChat', async () => {
+      await vscode.commands.executeCommand('creatingj.chatView.focus');
+      chat.newChat();
     }),
     vscode.commands.registerCommand('creatingj.explainSelection', () => {
       void vscode.commands.executeCommand('creatingj.chatView.focus');
@@ -174,9 +139,13 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   updateStatusBar();
-  void auth.restoreSession().then(() => {
+  void auth.restoreSession().then(async (user) => {
     updateStatusBar();
-    provider.postState();
+    if (user) {
+      await chat.loadConversations();
+    } else {
+      chat.publishState();
+    }
   });
 }
 
