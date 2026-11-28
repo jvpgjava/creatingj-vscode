@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { AgentCoordinator } from './agent/agent-coordinator.js';
 import { CreatingJApiClient } from './api/client.js';
 import { AuthManager } from './auth/auth-manager.js';
 import { ContextCollector } from './context/context-collector.js';
@@ -18,6 +19,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const auth = new AuthManager(context.secrets, api, webAppUrl);
   const contextCollector = new ContextCollector();
   const patchManager = new PatchManager();
+  const agentCoordinator = new AgentCoordinator(api, auth);
 
   let sidebar!: SidebarViewProvider;
   const chat = new ChatController(
@@ -204,6 +206,78 @@ export function activate(context: vscode.ExtensionContext): void {
       } catch (err) {
         void vscode.window.showErrorMessage(
           err instanceof Error ? err.message : 'Falha ao revisar/aplicar patch.',
+        );
+      }
+    }),
+    vscode.commands.registerCommand('creatingj.runAgent', async () => {
+      if (!auth.isAuthenticated) {
+        void vscode.window.showWarningMessage('Faça login no CreatingJ antes de executar o agente.');
+        return;
+      }
+      try {
+        const projectsPage = await auth.withAuthRetry((token) => api.listProjects(token));
+        if (projectsPage.items.length === 0) {
+          void vscode.window.showInformationMessage('Crie um projeto no CreatingJ primeiro.');
+          return;
+        }
+        const picked = await vscode.window.showQuickPick(
+          projectsPage.items.map((p) => ({ label: p.name, description: p.slug, id: p.id })),
+          { placeHolder: 'Selecione o projeto CreatingJ para a execução do agente' },
+        );
+        if (!picked) {
+          return;
+        }
+        const goal = await vscode.window.showInputBox({
+          prompt: 'Qual objetivo técnico o agente deve planejar?',
+          placeHolder: 'Ex.: Revisar validações de entrada e sugerir testes',
+        });
+        if (!goal?.trim()) {
+          return;
+        }
+
+        const snapshots = [];
+        try {
+          const active = contextCollector.collectActiveFile();
+          snapshots.push({ relativePath: active.relativePath, content: active.content });
+        } catch {
+          // optional active file context
+        }
+
+        const detail = await agentCoordinator.startAgentRun(picked.id, goal.trim(), snapshots);
+        output.appendLine(
+          redactSecrets(`Agent Run ${detail.run.id} (${detail.run.status}): ${detail.proposals.length} propostas.`),
+        );
+        for (const prop of detail.proposals) {
+          const evaluated = agentCoordinator.evaluateProposalLocally(
+            prop,
+            vscode.workspace.isTrusted,
+          );
+          if (!evaluated.localAllowed) {
+            output.appendLine(redactSecrets(`Proposta #${prop.stepIndex} negada localmente: ${evaluated.localReason}`));
+            await agentCoordinator.submitDecision(picked.id, detail.run.id, prop.id, 'REJECT');
+            continue;
+          }
+          const choice = await vscode.window.showInformationMessage(
+            `Proposta #${prop.stepIndex} [${prop.toolName}]: ${prop.commandText ?? prop.targetPath ?? prop.rationale ?? ''}`,
+            { modal: true },
+            'Aprovar',
+            'Rejeitar',
+          );
+          const action = choice === 'Aprovar' ? 'APPROVE' : 'REJECT';
+          await agentCoordinator.submitDecision(picked.id, detail.run.id, prop.id, action);
+          if (action === 'APPROVE' && prop.toolName === 'RUN_COMMAND' && prop.commandText) {
+            const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+            const term = vscode.window.createTerminal({ name: 'CreatingJ Agent', cwd });
+            term.show();
+            term.sendText(prop.commandText, true);
+          }
+        }
+        void vscode.window.showInformationMessage(
+          `CreatingJ Agent concluído (${detail.proposals.length} propostas revisadas).`,
+        );
+      } catch (err) {
+        void vscode.window.showErrorMessage(
+          err instanceof Error ? err.message : 'Falha na execução do agente.',
         );
       }
     }),

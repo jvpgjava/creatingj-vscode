@@ -74,6 +74,10 @@
         "title": "CreatingJ: Propor patch no arquivo ativo"
       },
       {
+        "command": "creatingj.runAgent",
+        "title": "CreatingJ: Executar plano de agente no projeto"
+      },
+      {
         "command": "creatingj.openTasks",
         "title": "CreatingJ: Abrir tarefas remotas"
       }
