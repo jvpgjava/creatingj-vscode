@@ -4,6 +4,7 @@ import { CreatingJApiClient } from './api/client.js';
 import { AuthManager } from './auth/auth-manager.js';
 import { ContextCollector } from './context/context-collector.js';
 import { redactSecrets } from './diagnostics/redactor.js';
+import { RemoteTasksController } from './remote/remote-tasks-controller.js';
 import { PATCH_SCHEME, PatchManager } from './tools/patch-manager.js';
 import { extractFirstCodeBlock } from './tools/patch-policy.js';
 import { ChatController } from './views/chat-controller.js';
@@ -28,6 +29,7 @@ export function activate(context: vscode.ExtensionContext): void {
     () => vscode.workspace.isTrusted,
     (msg) => sidebar.postMessage(msg),
   );
+  const remoteTasks = new RemoteTasksController(api, auth, chat);
 
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   const updateStatusBar = (): void => {
@@ -56,7 +58,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       output.appendLine(redactSecrets(`Autenticado como ${user.email}.`));
       void vscode.window.showInformationMessage(`CreatingJ: conectado como ${user.email}.`);
-      await chat.loadConversations();
+      await Promise.all([chat.loadConversations(), remoteTasks.refreshTasks()]);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Falha na autenticação CreatingJ.';
       output.appendLine(redactSecrets(`Erro no login: ${message}`));
@@ -76,7 +78,7 @@ export function activate(context: vscode.ExtensionContext): void {
       case 'ready':
         chat.publishState();
         if (auth.isAuthenticated) {
-          await chat.loadConversations();
+          await Promise.all([chat.loadConversations(), remoteTasks.refreshTasks()]);
         }
         break;
       case 'login':
@@ -120,6 +122,15 @@ export function activate(context: vscode.ExtensionContext): void {
         break;
       case 'removeAttachment':
         chat.removeAttachment(msg.id);
+        break;
+      case 'refreshTasks':
+        await remoteTasks.refreshTasks();
+        break;
+      case 'selectTask':
+        await remoteTasks.selectTask(msg.taskId);
+        break;
+      case 'decideApproval':
+        await remoteTasks.decideApproval(msg.taskId, msg.approvalId, msg.action);
         break;
       case 'copyCode':
         await vscode.env.clipboard.writeText(msg.code);
@@ -281,8 +292,9 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
     }),
-    vscode.commands.registerCommand('creatingj.openTasks', () => {
-      void vscode.commands.executeCommand('creatingj.chatView.focus');
+    vscode.commands.registerCommand('creatingj.openTasks', async () => {
+      await vscode.commands.executeCommand('creatingj.chatView.focus');
+      await remoteTasks.refreshTasks();
     }),
   );
 
@@ -290,7 +302,7 @@ export function activate(context: vscode.ExtensionContext): void {
   void auth.restoreSession().then(async (user) => {
     updateStatusBar();
     if (user) {
-      await chat.loadConversations();
+      await Promise.all([chat.loadConversations(), remoteTasks.refreshTasks()]);
     } else {
       chat.publishState();
     }
