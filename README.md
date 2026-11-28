@@ -17,16 +17,30 @@
 ## Sumário
 
 - [Visão geral](#visão-geral)
+- [Comandos disponíveis](#comandos-disponíveis)
 - [Instalação e desenvolvimento](#instalação-e-desenvolvimento)
 - [Segurança por padrão](#segurança-por-padrão)
-- [Scripts e empacotamento](#scripts-e-empacotamento)
+- [Scripts e empacotamento VSIX](#scripts-e-empacotamento-vsix)
 - [Autor](#autor)
 
 ---
 
 ## Visão geral
 
-O **CreatingJ Code** integra o chat de IA, contexto seletivo do editor, diffs nativos com aprovação explícita e acompanhamento de tarefas remotas diretamente na barra lateral do seu editor — conectando-se apenas ao `creatingj-backend` (`/api/v1`).
+O **CreatingJ Code** integra chat de IA com streaming SSE, contexto seletivo do editor, diffs nativos com aprovação explícita, planos de agente e acompanhamento de tarefas remotas diretamente na barra lateral do editor — conectando-se apenas ao `creatingj-backend` (`/api/v1`).
+
+---
+
+## Comandos disponíveis
+
+- `CreatingJ: Entrar` — autentica via navegador com Authorization Code + PKCE (`S256`)
+- `CreatingJ: Sair` — revoga sessão no backend e limpa o `SecretStorage`
+- `CreatingJ: Novo chat` — inicia nova conversa na barra lateral
+- `CreatingJ: Explicar seleção` — envia o trecho selecionado com intervalo de linhas
+- `CreatingJ: Corrigir diagnósticos do arquivo` — envia arquivo + erros/avisos reais do editor
+- `CreatingJ: Propor patch no arquivo ativo` — abre diff nativo lado a lado (`vscode.diff`) com verificação de conflito SHA-256
+- `CreatingJ: Executar plano de agente no projeto` — executa `Agent Run` com revisão e política de segurança por proposta
+- `CreatingJ: Abrir tarefas remotas` — sincroniza tarefas e aprovações do `creatingj-runner`
 
 ---
 
@@ -35,24 +49,29 @@ O **CreatingJ Code** integra o chat de IA, contexto seletivo do editor, diffs na
 ```bash
 npm install
 npm run typecheck
-npm test
 npm run build
+npm test
 ```
 
-Para testar no Extension Development Host do VS Code, abra esta pasta no VS Code e pressione `F5` (ou empacote com `npm run package` e instale o `.vsix` gerado).
+Para testar no editor, abra esta pasta no VS Code e pressione `F5` (Extension Development Host) ou instale o pacote `.vsix`:
+
+```bash
+npm run package
+code --install-extension creatingj-code-0.1.0.vsix
+```
 
 ---
 
 ## Segurança por padrão
 
 - **Zero chave de provedor no cliente:** nenhuma API key de IA é solicitada nas configurações ou embutida no `.vsix`.
-- **Tokens isolados no `SecretStorage`:** credenciais de sessão ficam exclusivamente no Extension Host e nunca trafegam para a Webview.
-- **Webview com CSP estrita e `nonce`:** sem `innerHTML` inseguro para respostas de IA e com proteção anti-XSS.
-- **Workspace Trust obrigatório:** nenhuma escrita ou leitura de contexto sensível (`.env`, chaves privadas) ocorre sem autorização explícita.
+- **Tokens isolados no `SecretStorage`:** credenciais ficam exclusivamente no Extension Host e nunca trafegam para a Webview.
+- **Webview com CSP estrita e `nonce`:** renderização por DOM APIs (`textContent`), sem `innerHTML` nem `eval`.
+- **Workspace Trust obrigatório:** leitura de arquivos, patches e comandos de terminal permanecem bloqueados em workspaces sem confiança ativa, além do bloqueio determinístico de `.env`, chaves privadas e comandos destrutivos.
 
 ---
 
-## Scripts e empacotamento
+## Scripts e empacotamento VSIX
 
 ```bash
 npm run typecheck

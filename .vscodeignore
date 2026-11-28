@@ -1,0 +1,15 @@
+.git/
+.github/
+.gitignore
+node_modules/
+src/
+webview/
+tests/
+esbuild.mjs
+tsconfig.json
+vitest.config.ts
+Jenkinsfile
+dist/*.map
+*.vsix
+.env
+.env.*
