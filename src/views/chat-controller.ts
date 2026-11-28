@@ -60,6 +60,15 @@ export class ChatController {
     };
   }
 
+  getLastAssistantMessage(): string | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      if (this.messages[i].role === 'ASSISTANT') {
+        return this.messages[i].content;
+      }
+    }
+    return null;
+  }
+
   publishState(): void {
     this.emit(this.buildStateMessage());
   }

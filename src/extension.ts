@@ -3,6 +3,8 @@ import { CreatingJApiClient } from './api/client.js';
 import { AuthManager } from './auth/auth-manager.js';
 import { ContextCollector } from './context/context-collector.js';
 import { redactSecrets } from './diagnostics/redactor.js';
+import { PATCH_SCHEME, PatchManager } from './tools/patch-manager.js';
+import { extractFirstCodeBlock } from './tools/patch-policy.js';
 import { ChatController } from './views/chat-controller.js';
 import { SidebarViewProvider } from './views/sidebar-provider.js';
 
@@ -15,6 +17,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const api = new CreatingJApiClient(apiBaseUrl);
   const auth = new AuthManager(context.secrets, api, webAppUrl);
   const contextCollector = new ContextCollector();
+  const patchManager = new PatchManager();
 
   let sidebar!: SidebarViewProvider;
   const chat = new ChatController(
@@ -137,6 +140,8 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     output,
     statusBar,
+    patchManager,
+    vscode.workspace.registerTextDocumentContentProvider(PATCH_SCHEME, patchManager),
     { dispose: unsubscribeAuth },
     vscode.window.registerWebviewViewProvider('creatingj.chatView', sidebar, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -177,8 +182,30 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
     }),
-    vscode.commands.registerCommand('creatingj.proposePatch', () => {
-      void vscode.commands.executeCommand('creatingj.chatView.focus');
+    vscode.commands.registerCommand('creatingj.proposePatch', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        void vscode.window.showWarningMessage('Abra um arquivo para revisar um patch.');
+        return;
+      }
+      const lastReply = chat.getLastAssistantMessage();
+      const proposed = lastReply ? extractFirstCodeBlock(lastReply) : null;
+      if (!proposed) {
+        void vscode.window.showInformationMessage(
+          'Nenhum bloco de código encontrado na última resposta do CreatingJ para propor patch.',
+        );
+        return;
+      }
+      try {
+        const applied = await patchManager.reviewAndApply(editor.document, proposed, output);
+        if (applied) {
+          void vscode.window.showInformationMessage('Patch aplicado (Ctrl+Z disponível para desfazer).');
+        }
+      } catch (err) {
+        void vscode.window.showErrorMessage(
+          err instanceof Error ? err.message : 'Falha ao revisar/aplicar patch.',
+        );
+      }
     }),
     vscode.commands.registerCommand('creatingj.openTasks', () => {
       void vscode.commands.executeCommand('creatingj.chatView.focus');
